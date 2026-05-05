@@ -1,0 +1,11 @@
+fastapi==0.115.8
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.38
+alembic==1.14.1
+pydantic==2.10.6
+httpx==0.28.1
+beautifulsoup4==4.13.3
+lxml==5.3.1
+playwright==1.50.0
+aiofiles==24.1.0
+python-multipart==0.0.20
