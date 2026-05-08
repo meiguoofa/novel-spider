@@ -29,3 +29,8 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Local runtime artifacts
+.run/
+backend/.codex
+backend/novel_spider.db.bak-*

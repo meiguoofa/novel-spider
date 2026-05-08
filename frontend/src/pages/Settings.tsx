@@ -46,10 +46,10 @@ export default function Settings() {
 
   return (
     <div className="space-y-6 max-w-2xl">
-      <h1 className="text-2xl font-bold">Settings</h1>
+      <h1 className="text-2xl font-bold">系统设置</h1>
       <form onSubmit={handleSubmit} className="bg-bg-secondary border border-bg-tertiary rounded-xl p-6 space-y-5">
         <div className="space-y-1.5">
-          <label className="text-sm font-medium">User Agent</label>
+          <label className="text-sm font-medium">浏览器标识（User Agent）</label>
           <input
             type="text"
             value={config.user_agent}
@@ -60,7 +60,7 @@ export default function Settings() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="text-sm font-medium">Request Interval Min (seconds)</label>
+            <label className="text-sm font-medium">请求间隔最小值（秒）</label>
             <input
               type="number"
               min={0}
@@ -71,7 +71,7 @@ export default function Settings() {
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-sm font-medium">Request Interval Max (seconds)</label>
+            <label className="text-sm font-medium">请求间隔最大值（秒）</label>
             <input
               type="number"
               min={0}
@@ -84,7 +84,7 @@ export default function Settings() {
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium">Cookie Pool (one per line)</label>
+          <label className="text-sm font-medium">Cookie 池（每行一条）</label>
           <textarea
             rows={4}
             value={config.cookie_pool}
@@ -95,7 +95,7 @@ export default function Settings() {
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium">Download Directory</label>
+          <label className="text-sm font-medium">下载目录</label>
           <input
             type="text"
             value={config.download_dir}
@@ -110,11 +110,11 @@ export default function Settings() {
             disabled={saving}
             className="inline-flex items-center gap-2 px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-md text-sm font-medium transition-colors"
           >
-            {saving ? 'Saving...' : <><Save className="w-4 h-4" /> Save Settings</>}
+            {saving ? '保存中...' : <><Save className="w-4 h-4" /> 保存设置</>}
           </button>
           {saved && (
             <span className="inline-flex items-center gap-1 text-success text-sm">
-              <CheckCircle2 className="w-4 h-4" /> Saved
+              <CheckCircle2 className="w-4 h-4" /> 已保存
             </span>
           )}
         </div>
@@ -124,7 +124,7 @@ export default function Settings() {
         <div className="flex items-start gap-2 text-text-secondary text-sm">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
           <p>
-            Settings are stored locally in your browser. In production, these should be persisted to the backend API.
+            设置仅保存在当前浏览器本地。生产环境建议通过后端 API 持久化存储。
           </p>
         </div>
       </div>

@@ -108,12 +108,48 @@ class CrawlTaskListResponse(BaseModel):
     items: list[CrawlTaskRead]
 
 
+class ResolveTargetRequest(BaseModel):
+    target_url: str
+    max_pages: int = Field(default=4, ge=1, le=50)
+
+
+class NovelCandidate(BaseModel):
+    novel_title: str
+    chapter_hits: int
+    sample_url: str
+
+
+class ResolveTargetResponse(BaseModel):
+    mode: str
+    normalized_url: str
+    novel_title: Optional[str] = None
+    candidates: list[NovelCandidate] = Field(default_factory=list)
+
+
 class CrawlStartRequest(BaseModel):
-    source_site: str = Field(default="mingxx", pattern=r"^(mingxx|sis)$")
+    source_site: str = Field(default="auto")
     task_type: CrawlTaskType = CrawlTaskType.INCREMENTAL
-    max_pages: int = Field(default=1, ge=1, le=100)
+    max_pages: int = Field(default=30, ge=1, le=100)
+    target_url: Optional[str] = None
+    selected_novel: Optional[str] = None
 
 
 class CrawlStartResponse(BaseModel):
     task_id: int
     message: str
+
+
+class ExportFileResponse(BaseModel):
+    task_id: int
+    available: bool
+    file_name: Optional[str] = None
+    file_size: Optional[int] = None
+    download_url: Optional[str] = None
+
+
+class StatsResponse(BaseModel):
+    total_novels: int
+    total_chapters: int
+    audio_count: int
+    image_set_count: int
+    recent_chapters: list[dict[str, int | str]] = Field(default_factory=list)

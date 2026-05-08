@@ -50,8 +50,8 @@ export interface CrawlTask {
 export interface Stats {
   total_novels: number
   total_chapters: number
-  total_audio: number
-  total_image_sets: number
+  audio_count: number
+  image_set_count: number
   recent_chapters: { date: string; count: number }[]
 }
 
@@ -60,4 +60,25 @@ export interface PaginatedResponse<T> {
   total: number
   page: number
   page_size: number
+}
+
+export interface NovelCandidate {
+  novel_title: string
+  chapter_hits: number
+  sample_url: string
+}
+
+export interface ResolveTargetResponse {
+  mode: 'direct' | 'select'
+  normalized_url: string
+  novel_title: string | null
+  candidates: NovelCandidate[]
+}
+
+export interface ExportFileResponse {
+  task_id: number
+  available: boolean
+  file_name: string | null
+  file_size: number | null
+  download_url: string | null
 }

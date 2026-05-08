@@ -32,12 +32,12 @@ export default function NovelList() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Novels</h1>
+      <h1 className="text-2xl font-bold">小说库</h1>
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary" />
         <input
           type="text"
-          placeholder="Search novels..."
+          placeholder="搜索小说..."
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1) }}
           className="w-full pl-9 pr-3 py-2 bg-bg-secondary border border-bg-tertiary rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-accent"
@@ -64,20 +64,20 @@ export default function NovelList() {
                 <p className="text-xs text-text-secondary mt-1">{novel.category}</p>
                 <div className="flex items-center gap-2 mt-2">
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-bg-tertiary text-text-secondary">{novel.source_site}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-bg-tertiary text-text-secondary">{novel.total_chapters} ch</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-bg-tertiary text-text-secondary">{novel.total_chapters} 章</span>
                 </div>
               </div>
             </div>
           </Link>
         ))}
         {paginated.length === 0 && (
-          <div className="col-span-full py-8 text-center text-text-secondary">No novels found.</div>
+          <div className="col-span-full py-8 text-center text-text-secondary">未找到小说</div>
         )}
       </div>
 
       <div className="flex items-center justify-between">
         <p className="text-sm text-text-secondary">
-          Showing {filtered.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1} - {Math.min(currentPage * PAGE_SIZE, filtered.length)} of {filtered.length}
+          显示 {(filtered.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1)} - {Math.min(currentPage * PAGE_SIZE, filtered.length)} / 共 {filtered.length} 本
         </p>
         <div className="flex items-center gap-2">
           <button
@@ -88,7 +88,7 @@ export default function NovelList() {
             <ChevronLeft className="w-4 h-4" />
           </button>
           <span className="text-sm text-text-secondary">
-            Page {currentPage} of {totalPages}
+            第 {currentPage} / {totalPages} 页
           </span>
           <button
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}

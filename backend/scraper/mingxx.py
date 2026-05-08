@@ -4,16 +4,16 @@ import asyncio
 import hashlib
 import random
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 
 import aiofiles
 import httpx
-from bs4 import BeautifulSoup
-from playwright.async_api import Browser, BrowserContext, async_playwright
+from bs4 import BeautifulSoup, Tag
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MEDIA_ROOT = PROJECT_ROOT / "media"
 AUDIO_DIR = MEDIA_ROOT / "audio"
 IMAGE_DIR = MEDIA_ROOT / "images"
+EXPORT_DIR = MEDIA_ROOT / "exports"
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -34,6 +35,7 @@ USER_AGENTS = [
 ]
 
 CHAPTER_NUMBER_PATTERN = re.compile(r"第([0-9一二三四五六七八九十百千零两]+)[章节回集]")
+POST_ID_PATTERN = re.compile(r"[?&]p=(\d+)")
 
 
 @dataclass(slots=True)
@@ -53,13 +55,79 @@ class ParsedPost:
     published_at: Optional[datetime]
 
 
+@dataclass(slots=True)
+class CandidateNovel:
+    novel_title: str
+    chapter_hits: int
+    sample_url: str
+
+
+@dataclass(slots=True)
+class TargetResolution:
+    mode: str
+    normalized_url: str
+    novel_title: Optional[str] = None
+    candidates: Optional[list[CandidateNovel]] = None
+
+
+def _make_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=30.0,
+        headers={"User-Agent": random.choice(USER_AGENTS)},
+    )
+
+
+async def resolve_target(target_url: str, max_pages: int = 4) -> TargetResolution:
+    normalized = _normalize_target_url(target_url)
+    parsed = urlparse(normalized)
+    query = parse_qs(parsed.query)
+
+    if query.get("p"):
+        parsed_post = await _parse_post(normalized)
+        return TargetResolution(mode="direct", normalized_url=normalized, novel_title=parsed_post.novel_title)
+
+    candidates = await _collect_novel_candidates(normalized, max_pages=max_pages)
+    return TargetResolution(mode="select", normalized_url=normalized, candidates=candidates)
+
+
 async def crawl_mingxx(task_id: int, max_pages: int = 1) -> None:
-    """Run mingxx crawl task and persist results into the database."""
+    """Legacy crawl mode: crawl list pages directly."""
+    links = await _collect_listing_post_links(BASE_URL, max_pages=max_pages)
+    await _crawl_and_persist(task_id=task_id, post_urls=links, task_label=f"listing:{BASE_URL}")
+
+
+async def crawl_mingxx_target(
+    task_id: int,
+    target_url: str,
+    novel_title: Optional[str] = None,
+    max_pages: int = 30,
+) -> None:
+    resolution = await resolve_target(target_url=target_url, max_pages=min(max_pages, 8))
+
+    chosen_title = novel_title.strip() if novel_title else resolution.novel_title
+    if not chosen_title:
+        raise ValueError("Target URL requires selected novel title")
+
+    listing_source = BASE_URL if resolution.mode == "direct" else resolution.normalized_url
+    post_urls = await _collect_post_links_for_novel(
+        listing_url=listing_source,
+        novel_title=chosen_title,
+        max_pages=max_pages,
+    )
+    if not post_urls:
+        raise ValueError(f"No chapters found for novel '{chosen_title}'")
+
+    await _crawl_and_persist(task_id=task_id, post_urls=post_urls, task_label=f"novel:{chosen_title}")
+
+
+async def _crawl_and_persist(task_id: int, post_urls: list[str], task_label: str) -> None:
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 
     db = SessionLocal()
-    touched_novel_ids: set[int] = set()
+    touched_novel_titles: set[str] = set()
 
     try:
         task = db.get(CrawlTask, task_id)
@@ -68,45 +136,39 @@ async def crawl_mingxx(task_id: int, max_pages: int = 1) -> None:
 
         task.status = CrawlTaskStatus.RUNNING
         task.started_at = datetime.utcnow()
+        task.completed_at = None
         task.error_log = None
+        task.total_items = len(post_urls)
+        task.success_count = 0
+        task.fail_count = 0
         db.commit()
 
-        async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as http_client:
-            async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch(headless=True)
-                context = await _new_context(browser)
+        async with _make_client() as client:
+            for index, post_url in enumerate(post_urls, start=1):
                 try:
-                    posts = await _collect_post_links(context, max_pages=max_pages)
-                    task.total_items = len(posts)
-                    db.commit()
-
-                    for index, post_url in enumerate(posts, start=1):
-                        try:
-                            parsed = await _parse_post(context, post_url)
-                            await _persist_post(db, parsed, http_client)
-                            novel = db.scalar(
-                                select(Novel).where(Novel.source_site == SOURCE_SITE, Novel.title == parsed.novel_title)
-                            )
-                            if novel:
-                                touched_novel_ids.add(novel.id)
-                            task.success_count = index - task.fail_count
-                        except Exception as post_error:  # noqa: BLE001
-                            task.fail_count += 1
-                            _append_error(task, f"{post_url}: {post_error}")
-                        finally:
-                            db.commit()
-                            await asyncio.sleep(random.uniform(1.0, 3.0))
+                    parsed = await _parse_post(post_url, client=client)
+                    await _persist_post(db, parsed, client)
+                    touched_novel_titles.add(parsed.novel_title)
+                    task.success_count = index - task.fail_count
+                except Exception as post_error:  # noqa: BLE001
+                    task.fail_count += 1
+                    _append_error(task, f"{post_url}: {post_error}")
                 finally:
-                    await context.close()
-                    await browser.close()
+                    db.commit()
+                    await asyncio.sleep(random.uniform(0.5, 1.5))
 
-        for novel_id in touched_novel_ids:
-            _refresh_total_chapters(db, novel_id)
+        for title in touched_novel_titles:
+            novel = db.scalar(select(Novel).where(Novel.source_site == SOURCE_SITE, Novel.title == title))
+            if novel is None:
+                continue
+            _refresh_total_chapters(db, novel.id)
+            _build_text_zip_export(db, task_id=task_id, novel=novel)
 
         task.status = CrawlTaskStatus.COMPLETED
         task.completed_at = datetime.utcnow()
+        if task.total_items == 0:
+            _append_error(task, f"No content collected for {task_label}")
         db.commit()
-
     except Exception as crawl_error:  # noqa: BLE001
         task = db.get(CrawlTask, task_id)
         if task is not None:
@@ -118,56 +180,100 @@ async def crawl_mingxx(task_id: int, max_pages: int = 1) -> None:
         db.close()
 
 
-async def _new_context(browser: Browser) -> BrowserContext:
-    ua = random.choice(USER_AGENTS)
-    return await browser.new_context(user_agent=ua, viewport={"width": 1366, "height": 768})
+async def _collect_novel_candidates(listing_url: str, max_pages: int = 4) -> list[CandidateNovel]:
+    counts: dict[str, int] = {}
+    samples: dict[str, str] = {}
+
+    page_urls = await _compute_listing_pages(listing_url, max_pages=max_pages)
+    async with _make_client() as client:
+        for page_url in page_urls:
+            html = await _fetch_html(client, page_url)
+            soup = BeautifulSoup(html, "lxml")
+            for post_title, post_url in _extract_listing_entries(soup, page_url):
+                novel_title, chapter_order = _derive_novel_title_and_order(post_title)
+                if chapter_order <= 0 and "前言" not in post_title:
+                    continue
+                counts[novel_title] = counts.get(novel_title, 0) + 1
+                samples.setdefault(novel_title, post_url)
+
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [
+        CandidateNovel(novel_title=title, chapter_hits=hits, sample_url=samples[title])
+        for title, hits in ordered[:50]
+    ]
 
 
-async def _collect_post_links(context: BrowserContext, max_pages: int) -> list[str]:
+async def _collect_post_links_for_novel(listing_url: str, novel_title: str, max_pages: int = 30) -> list[str]:
+    normalized_title = novel_title.strip()
+    page_urls = await _compute_listing_pages(listing_url, max_pages=max_pages)
+    matched: list[tuple[int, str]] = []
+    seen: set[str] = set()
+
+    async with _make_client() as client:
+        for page_url in page_urls:
+            html = await _fetch_html(client, page_url)
+            soup = BeautifulSoup(html, "lxml")
+            for post_title, post_url in _extract_listing_entries(soup, page_url):
+                detected_title, chapter_order = _derive_novel_title_and_order(post_title)
+                if detected_title != normalized_title:
+                    continue
+                if post_url in seen:
+                    continue
+                seen.add(post_url)
+                matched.append((chapter_order, post_url))
+
+    matched.sort(key=lambda item: (item[0], _extract_source_id(item[1])))
+    return [url for _, url in matched]
+
+
+async def _collect_listing_post_links(listing_url: str, max_pages: int = 1) -> list[str]:
+    page_urls = await _compute_listing_pages(listing_url, max_pages=max_pages)
     links: list[str] = []
     seen: set[str] = set()
-    page = await context.new_page()
 
-    try:
-        for page_no in range(1, max_pages + 1):
-            page_url = BASE_URL if page_no == 1 else f"{BASE_URL}page/{page_no}/"
-            await page.goto(page_url, wait_until="domcontentloaded", timeout=60000)
-            html = await page.content()
+    async with _make_client() as client:
+        for page_url in page_urls:
+            html = await _fetch_html(client, page_url)
             soup = BeautifulSoup(html, "lxml")
-
-            for anchor in soup.select("h2.entry-title a, article h2 a, article a[href*='?p=']"):
-                href = (anchor.get("href") or "").strip()
-                if not href:
+            for _, post_url in _extract_listing_entries(soup, page_url):
+                if post_url in seen:
                     continue
-                full = urljoin(BASE_URL, href)
-                if full in seen:
-                    continue
-                seen.add(full)
-                links.append(full)
-
-            await asyncio.sleep(random.uniform(1.0, 2.0))
-    finally:
-        await page.close()
+                seen.add(post_url)
+                links.append(post_url)
 
     return links
 
 
-async def _parse_post(context: BrowserContext, post_url: str) -> ParsedPost:
-    page = await context.new_page()
+async def _compute_listing_pages(listing_url: str, max_pages: int) -> list[str]:
+    normalized = _normalize_target_url(listing_url)
+    async with _make_client() as client:
+        first_html = await _fetch_html(client, normalized)
+    first_soup = BeautifulSoup(first_html, "lxml")
+
+    max_found = _extract_max_page(first_soup)
+    upper_bound = max(1, min(max_pages, max_found or max_pages))
+    return [_set_page_num(normalized, page_no) for page_no in range(1, upper_bound + 1)]
+
+
+async def _parse_post(post_url: str, client: Optional[httpx.AsyncClient] = None) -> ParsedPost:
+    close_client = False
+    if client is None:
+        client = _make_client()
+        close_client = True
+
     try:
-        await page.goto(post_url, wait_until="domcontentloaded", timeout=60000)
-        html = await page.content()
+        html = await _fetch_html(client, post_url)
     finally:
-        await page.close()
+        if close_client:
+            await client.aclose()
 
     soup = BeautifulSoup(html, "lxml")
 
-    title = _text_of_first(soup, ["h1.entry-title", "h1", ".post-title"]) or "Untitled"
-    category = _text_of_first(soup, [".cat-links a", ".entry-categories a", "a[rel='category tag']"]) or "未分类"
-    content_node = soup.select_one(".entry-content") or soup.select_one("article") or soup
+    title = _text_of_first(soup, [".entry-title h1", "h1.entry-title", "h1"]) or "Untitled"
+    category = _text_of_first(soup, [".entry-categories a", ".cat-links a", "a[rel='category tag']"]) or "未分类"
+    content_node = soup.select_one(".yuki-entry-content") or soup.select_one(".entry-content") or soup.select_one("article") or soup
 
     content_text = "\n".join(line.strip() for line in content_node.get_text("\n").splitlines() if line.strip())
-
     audio_url = _extract_audio_url(content_node, post_url)
     image_urls = _extract_image_urls(content_node, post_url)
     external_links = _extract_external_links(content_node, post_url)
@@ -212,7 +318,8 @@ async def _persist_post(db: Session, parsed: ParsedPost, http_client: httpx.Asyn
     else:
         if parsed.cover_image and not novel.cover_image:
             novel.cover_image = parsed.cover_image
-        novel.category = parsed.category or novel.category
+        if parsed.category:
+            novel.category = parsed.category
         novel.updated_at = datetime.utcnow()
 
     chapter = db.scalar(select(Chapter).where(Chapter.source_url == parsed.source_url))
@@ -262,6 +369,105 @@ def _refresh_total_chapters(db: Session, novel_id: int) -> None:
     db.commit()
 
 
+def _build_text_zip_export(db: Session, task_id: int, novel: Novel) -> Optional[str]:
+    text_rows = db.scalars(
+        select(Chapter)
+        .where(Chapter.novel_id == novel.id, Chapter.content_type == ContentType.NOVEL_TEXT)
+        .order_by(Chapter.chapter_order.asc(), Chapter.id.asc())
+    ).all()
+    if not text_rows:
+        return None
+
+    slug = _slugify(novel.title)
+    export_root = EXPORT_DIR / slug / f"task-{task_id}"
+    chapters_dir = export_root / "chapters"
+    chapters_dir.mkdir(parents=True, exist_ok=True)
+
+    for idx, chapter in enumerate(text_rows, start=1):
+        safe_title = _safe_filename(chapter.title)
+        file_path = chapters_dir / f"{idx:04d}-{safe_title}.txt"
+        file_path.write_text(chapter.content or "", encoding="utf-8")
+
+    zip_path = export_root / f"{slug}.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for txt in sorted(chapters_dir.glob("*.txt")):
+            zf.write(txt, arcname=f"chapters/{txt.name}")
+
+    return str(zip_path.relative_to(PROJECT_ROOT))
+
+
+def _extract_listing_entries(soup: BeautifulSoup, base_url: str) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    for anchor in soup.select("h2.entry-title a, .entry-title a[href*='?p=']"):
+        href = (anchor.get("href") or "").strip()
+        title = anchor.get_text(strip=True)
+        if not href or not title:
+            continue
+        full = urljoin(base_url, href)
+        if full in seen:
+            continue
+        seen.add(full)
+        entries.append((title, full))
+
+    return entries
+
+
+def _extract_max_page(soup: BeautifulSoup) -> int:
+    max_page = 1
+    for a in soup.select(".yuki-pagination a[href*='paged=']"):
+        href = (a.get("href") or "").strip()
+        page = _extract_paged_number(href)
+        if page and page > max_page:
+            max_page = page
+    return max_page
+
+
+def _extract_paged_number(url: str) -> Optional[int]:
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query)
+    if query.get("paged"):
+        try:
+            return int(query["paged"][0])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _set_page_num(url: str, page_no: int) -> str:
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query)
+    query["paged"] = [str(page_no)]
+    new_query = urlencode({k: v[0] for k, v in query.items()}, doseq=False)
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, new_query, parsed.fragment))
+
+
+def _normalize_target_url(target_url: str) -> str:
+    raw = target_url.strip()
+    if not raw:
+        raise ValueError("target_url is required")
+    parsed = urlparse(raw)
+    if not parsed.scheme:
+        parsed = urlparse(f"https://{raw}")
+
+    if "mingxx.cc" not in parsed.netloc:
+        raise ValueError("Only mingxx.cc target URL is supported in this MVP")
+
+    path = parsed.path or "/go/"
+    if not path.startswith("/go"):
+        raise ValueError("Target URL must point to mingxx.cc/go")
+
+    normalized = urlunparse((parsed.scheme or "https", parsed.netloc, path, "", parsed.query, ""))
+    return normalized
+
+
+async def _fetch_html(client: httpx.AsyncClient, url: str) -> str:
+    response = await client.get(url)
+    response.raise_for_status()
+    return response.text
+
+
 def _append_error(task: CrawlTask, message: str) -> None:
     max_len = 4000
     new_line = f"[{datetime.utcnow().isoformat()}] {message.strip()}"
@@ -272,23 +478,23 @@ def _append_error(task: CrawlTask, message: str) -> None:
     task.error_log = merged[-max_len:]
 
 
-def _extract_audio_url(content_node: BeautifulSoup, base_url: str) -> Optional[str]:
+def _extract_audio_url(content_node: Tag, base_url: str) -> Optional[str]:
     audio_source = content_node.select_one("audio source[src]")
     if audio_source and audio_source.get("src"):
-        return urljoin(base_url, audio_source["src"].strip())
+        return urljoin(base_url, str(audio_source["src"]).strip())
 
     audio_tag = content_node.select_one("audio[src]")
     if audio_tag and audio_tag.get("src"):
-        return urljoin(base_url, audio_tag["src"].strip())
+        return urljoin(base_url, str(audio_tag["src"]).strip())
 
     mp3_link = content_node.select_one("a[href$='.mp3']")
     if mp3_link and mp3_link.get("href"):
-        return urljoin(base_url, mp3_link["href"].strip())
+        return urljoin(base_url, str(mp3_link["href"]).strip())
 
     return None
 
 
-def _extract_image_urls(content_node: BeautifulSoup, base_url: str) -> list[str]:
+def _extract_image_urls(content_node: Tag, base_url: str) -> list[str]:
     urls: list[str] = []
     seen: set[str] = set()
 
@@ -305,7 +511,7 @@ def _extract_image_urls(content_node: BeautifulSoup, base_url: str) -> list[str]
     return urls
 
 
-def _extract_external_links(content_node: BeautifulSoup, base_url: str) -> list[str]:
+def _extract_external_links(content_node: Tag, base_url: str) -> list[str]:
     urls: list[str] = []
     seen: set[str] = set()
 
@@ -349,6 +555,9 @@ def _derive_novel_title_and_order(post_title: str) -> tuple[str, int]:
     cleaned = re.sub(r"\s+", " ", post_title).strip()
     match = CHAPTER_NUMBER_PATTERN.search(cleaned)
     if not match:
+        if "前言" in cleaned:
+            base = re.sub(r"前言.*$", "", cleaned).strip(" -_：:【[]】")
+            return (base or cleaned), 0
         return cleaned, 0
 
     prefix = cleaned[: match.start()].strip(" -_：:【[]】")
@@ -378,28 +587,26 @@ def _parse_chapter_number(value: str) -> int:
     if value == "十":
         return 10
 
-    total = 0
     if "十" in value:
         parts = value.split("十", 1)
         tens = mapping.get(parts[0], 1) if parts[0] else 1
         units = mapping.get(parts[1], 0) if parts[1] else 0
-        total = tens * 10 + units
-        return total
+        return tens * 10 + units
 
+    total = 0
     for ch in value:
-        if ch in mapping:
-            total = total * 10 + mapping[ch]
-        else:
+        if ch not in mapping:
             return 0
+        total = total * 10 + mapping[ch]
     return total
 
 
 def _extract_source_id(post_url: str) -> str:
-    parsed = urlparse(post_url)
-    qs = parse_qs(parsed.query)
-    if "p" in qs and qs["p"]:
-        return qs["p"][0]
+    match = POST_ID_PATTERN.search(post_url)
+    if match:
+        return match.group(1)
 
+    parsed = urlparse(post_url)
     path = parsed.path.rstrip("/").split("/")
     tail = path[-1] if path else ""
     return tail or post_url
@@ -408,7 +615,7 @@ def _extract_source_id(post_url: str) -> str:
 def _parse_published_at(soup: BeautifulSoup) -> Optional[datetime]:
     node = soup.select_one("time[datetime]")
     if node and node.get("datetime"):
-        return _safe_parse_datetime(node["datetime"])
+        return _safe_parse_datetime(str(node["datetime"]))
 
     text = _text_of_first(soup, ["time", ".post-date", ".entry-date"])
     if text:
@@ -462,7 +669,7 @@ async def _download_file(client: httpx.AsyncClient, media_url: str, target_dir: 
     async with aiofiles.open(local_path, "wb") as f:
         await f.write(response.content)
 
-    await asyncio.sleep(random.uniform(0.2, 0.6))
+    await asyncio.sleep(random.uniform(0.1, 0.3))
     return str(local_path.relative_to(PROJECT_ROOT))
 
 
@@ -470,3 +677,10 @@ def _slugify(value: str) -> str:
     slug = re.sub(r"\s+", "-", value.strip().lower())
     slug = re.sub(r"[^a-z0-9\-\u4e00-\u9fff]", "", slug)
     return slug or "unknown"
+
+
+def _safe_filename(value: str) -> str:
+    cleaned = re.sub(r"[\\/:*?\"<>|]", "_", value).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = cleaned[:80]
+    return cleaned or "chapter"

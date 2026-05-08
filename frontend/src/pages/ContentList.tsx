@@ -9,10 +9,10 @@ import ErrorMsg from '../components/ErrorMsg'
 const PAGE_SIZE = 20
 
 const typeLabels: Record<ContentType, string> = {
-  novel_text: 'Novel',
-  audio: 'Audio',
-  image_set: 'Images',
-  external_link: 'Link',
+  novel_text: '文本章节',
+  audio: '音频',
+  image_set: '图集',
+  external_link: '外部链接',
 }
 
 const typeStyles: Record<ContentType, string> = {
@@ -51,13 +51,13 @@ export default function ContentList() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Content List</h1>
+      <h1 className="text-2xl font-bold">内容列表</h1>
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary" />
           <input
             type="text"
-            placeholder="Search chapters..."
+            placeholder="搜索章节标题..."
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1) }}
             className="w-full pl-9 pr-3 py-2 bg-bg-secondary border border-bg-tertiary rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-accent"
@@ -70,11 +70,11 @@ export default function ContentList() {
             onChange={(e) => { setFilterType(e.target.value); setPage(1) }}
             className="pl-9 pr-3 py-2 bg-bg-secondary border border-bg-tertiary rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-accent appearance-none"
           >
-            <option value="all">All Types</option>
-            <option value="novel_text">Novel</option>
-            <option value="audio">Audio</option>
-            <option value="image_set">Images</option>
-            <option value="external_link">Link</option>
+            <option value="all">全部类型</option>
+            <option value="novel_text">文本章节</option>
+            <option value="audio">音频</option>
+            <option value="image_set">图集</option>
+            <option value="external_link">外部链接</option>
           </select>
         </div>
       </div>
@@ -84,11 +84,11 @@ export default function ContentList() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-bg-tertiary text-text-secondary">
-                <th className="text-left px-4 py-3 font-medium">Title</th>
-                <th className="text-left px-4 py-3 font-medium">Type</th>
-                <th className="text-left px-4 py-3 font-medium">Source</th>
-                <th className="text-left px-4 py-3 font-medium">Crawl Date</th>
-                <th className="text-left px-4 py-3 font-medium">Action</th>
+                <th className="text-left px-4 py-3 font-medium">标题</th>
+                <th className="text-left px-4 py-3 font-medium">类型</th>
+                <th className="text-left px-4 py-3 font-medium">来源地址</th>
+                <th className="text-left px-4 py-3 font-medium">抓取日期</th>
+                <th className="text-left px-4 py-3 font-medium">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -108,6 +108,7 @@ export default function ContentList() {
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-accent hover:text-accent-hover"
+                      title="打开来源页面"
                     >
                       <ExternalLink className="w-4 h-4" />
                     </a>
@@ -116,7 +117,7 @@ export default function ContentList() {
               ))}
               {paginated.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-text-secondary">No results found.</td>
+                  <td colSpan={5} className="px-4 py-8 text-center text-text-secondary">未找到匹配内容</td>
                 </tr>
               )}
             </tbody>
@@ -126,7 +127,7 @@ export default function ContentList() {
 
       <div className="flex items-center justify-between">
         <p className="text-sm text-text-secondary">
-          Showing {filtered.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1} - {Math.min(currentPage * PAGE_SIZE, filtered.length)} of {filtered.length}
+          显示 {(filtered.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1)} - {Math.min(currentPage * PAGE_SIZE, filtered.length)} / 共 {filtered.length} 条
         </p>
         <div className="flex items-center gap-2">
           <button
@@ -137,7 +138,7 @@ export default function ContentList() {
             <ChevronLeft className="w-4 h-4" />
           </button>
           <span className="text-sm text-text-secondary">
-            Page {currentPage} of {totalPages}
+            第 {currentPage} / {totalPages} 页
           </span>
           <button
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}

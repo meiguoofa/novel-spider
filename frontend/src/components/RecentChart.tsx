@@ -6,8 +6,8 @@ export default function RecentChart({ data }: RecentChartProps) {
   if (!data || data.length === 0) {
     return (
       <div className="bg-bg-secondary border border-bg-tertiary rounded-xl p-6">
-        <h3 className="text-lg font-semibold mb-4">Recent Content</h3>
-        <p className="text-text-secondary">No data available.</p>
+        <h3 className="text-lg font-semibold mb-4">最近抓取趋势</h3>
+        <p className="text-text-secondary">暂无数据</p>
       </div>
     )
   }
@@ -16,7 +16,7 @@ export default function RecentChart({ data }: RecentChartProps) {
 
   return (
     <div className="bg-bg-secondary border border-bg-tertiary rounded-xl p-6">
-      <h3 className="text-lg font-semibold mb-6">Recent Content</h3>
+      <h3 className="text-lg font-semibold mb-6">最近抓取趋势</h3>
       <div className="flex items-end gap-3 h-48">
         {data.map((item) => {
           const heightPercent = (item.count / max) * 100

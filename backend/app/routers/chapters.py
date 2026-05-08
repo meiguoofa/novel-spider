@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/chapters", tags=["chapters"])
 @router.get("", response_model=ChapterListResponse)
 def list_chapters(
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=20, ge=1, le=10000),
     novel_id: Optional[int] = Query(default=None),
     content_type: Optional[ContentType] = Query(default=None),
     db: Session = Depends(get_db),

@@ -16,16 +16,16 @@ export default function Dashboard() {
 
   if (loading) return <Loading />
   if (error) return <ErrorMsg message={error} />
-  if (!data) return <ErrorMsg message="No data" />
+  if (!data) return <ErrorMsg message="暂无数据" />
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Dashboard</h1>
+      <h1 className="text-2xl font-bold">仪表盘</h1>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Total Novels" value={data.total_novels} icon={BookOpen} color="text-accent" />
-        <StatCard title="Total Chapters" value={data.total_chapters} icon={FileText} color="text-success" />
-        <StatCard title="Audio" value={data.total_audio} icon={Headphones} color="text-warning" />
-        <StatCard title="Image Sets" value={data.total_image_sets} icon={Image} color="text-danger" />
+        <StatCard title="小说总数" value={data.total_novels} icon={BookOpen} color="text-accent" />
+        <StatCard title="章节总数" value={data.total_chapters} icon={FileText} color="text-success" />
+        <StatCard title="音频条目" value={data.audio_count} icon={Headphones} color="text-warning" />
+        <StatCard title="图集条目" value={data.image_set_count} icon={Image} color="text-danger" />
       </div>
       <RecentChart data={data.recent_chapters} />
     </div>
